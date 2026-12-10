@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>iPhone Webcam — Bảng điều khiển PC</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px;
+      background: #0f172a; color: #f1f5f9;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+    .container { max-width: 960px; margin: 0 auto; display: grid; grid-template-columns: 340px 1fr; gap: 20px; }
+    @media (max-width: 820px) { .container { grid-template-columns: 1fr; } }
+    .card {
+      background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 20px;
+    }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    h2 { margin: 0 0 12px; font-size: 15px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+    .sub { color: #94a3b8; font-size: 13px; margin-bottom: 16px; }
+    .qr-box {
+      background: #fff; padding: 14px; border-radius: 12px;
+      display: inline-block; margin: 8px 0 12px;
+    }
+    .qr-box img { display: block; width: 210px; height: 210px; }
+    .url-box {
+      display: flex; gap: 8px; align-items: center;
+      background: #0f172a; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid #334155; font-family: Consolas, monospace; font-size: 13px;
+      word-break: break-all;
+    }
+    .url-box span { flex: 1; color: #38bdf8; }
+    button {
+      border: none; border-radius: 10px; padding: 10px 14px;
+      font-size: 13px; font-weight: 600; color: #f8fafc;
+      background: #334155; cursor: pointer;
+    }
+    button:hover { filter: brightness(1.12); }
+    button.active { background: #2563eb; }
+    button.danger { background: #dc2626; }
+    button.copy-btn { padding: 6px 10px; font-size: 12px; }
+    .status-row {
+      display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px;
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 12px; border-radius: 999px; background: #0f172a; font-size: 13px;
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #64748b; }
+    .dot.on { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .dot.wait { background: #f59e0b; }
+    .ctrl-group { margin-bottom: 14px; }
+    .ctrl-label { font-size: 13px; color: #cbd5e1; margin-bottom: 6px; display: block; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .steps { font-size: 13px; color: #cbd5e1; line-height: 1.65; padding-left: 18px; margin: 8px 0 0; }
+    .note {
+      margin-top: 12px; padding: 10px 12px; border-radius: 10px;
+      background: #0f172a; border-left: 3px solid #f59e0b; font-size: 12.5px; color: #cbd5e1; line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Left: QR & Links -->
+    <div class="card" style="text-align:center">
+      <h1>📱 Quét mã bằng iPhone</h1>
+      <div class="sub">Mở Camera trên iPhone và quét mã dưới đây (cùng Wi-Fi)</div>
+      <div class="qr-box">
+        <img id="qrImg" alt="QR Code">
+      </div>
+      <div class="url-box" style="text-align:left">
+        <span id="phoneUrl">Đang tải...</span>
+        <button class="copy-btn" onclick="copyText('phoneUrl')">Copy</button>
+      </div>
+      <div class="note" style="text-align:left">
+        <b>Lần đầu mở trên Safari iPhone:</b> Do chạy HTTPS nội bộ, Safari sẽ báo <i>"Kết nối này không riêng tư"</i> → bấm <b>Hiển thị chi tiết → truy cập trang web này</b> (chỉ làm 1 lần).
+      </div>
+    </div>
+
+    <!-- Right: Status, Controls, OBS setup -->
+    <div style="display:flex; flex-direction:column; gap:20px">
+      <div class="card">
+        <h2>Trạng thái & Điều khiển nhanh</h2>
+        <div class="status-row">
+          <div class="pill"><span id="phoneDot" class="dot"></span><span id="phoneStatus">iPhone: Chưa kết nối</span></div>
+          <div class="pill"><span id="obsDot" class="dot"></span><span id="obsStatus">OBS: Chưa mở nguồn</span></div>
+          <div class="pill">📐 <span id="resLabel">--</span></div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">Ống kính iPhone</span>
+          <div class="btn-row">
+            <button id="btnFront" onclick="setSetting({facingMode:'user', mirror:true})">Cam trước</button>
+            <button id="btnBack" onclick="setSetting({facingMode:'environment', mirror:false})">Cam sau</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">Khung hình & Hiển thị trong OBS</span>
+          <div class="btn-row">
+            <button id="btnPort" onclick="setSetting({orientation:'portrait'})">Dọc 9:16</button>
+            <button id="btnLand" onclick="setSetting({orientation:'landscape'})">Ngang 16:9</button>
+            <button id="btnContain" onclick="setSetting({fitMode:'contain'})">Giữ nguyên khung (không cắt)</button>
+            <button id="btnCover" onclick="setSetting({fitMode:'cover'})">Lấp đầy khung OBS</button>
+            <button id="btnMirror" onclick="toggleMirror()">Lật gương</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">Chất lượng (càng thấp máy càng mát)</span>
+          <div class="btn-row">
+            <button id="btn480" onclick="setSetting({quality:'480p24'})">480p · 24fps (Siêu mát)</button>
+            <button id="btn720" onclick="setSetting({quality:'720p24'})">720p · 24fps (Mát)</button>
+            <button id="btn72030" onclick="setSetting({quality:'720p30'})">720p · 30fps</button>
+          </div>
+        </div>
+
+        <div class="btn-row" style="margin-top:16px">
+          <button class="danger" onclick="disconnectPhone()">⏹ Ngắt kết nối iPhone ngay (Disconnect)</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Kết nối vào OBS Studio (chỉ cần thêm 1 lần)</h2>
+        <div class="url-box">
+          <span id="obsUrl">http://127.0.0.1:8080/obs</span>
+          <button class="copy-btn" onclick="copyText('obsUrl')">Copy link OBS</button>
+        </div>
+        <ol class="steps">
+          <li>Mở <b>OBS Studio</b> → mục <b>Sources</b> bấm dấu <b>+</b> → chọn <b>Browser</b>.</li>
+          <li>Dán link <code>http://127.0.0.1:8080/obs</code> vào ô URL (Width: <b>1280</b>, Height: <b>720</b> — hoặc <b>720 x 1280</b> nếu bạn muốn xuất dọc).</li>
+          <li>Bấm <b>Start Virtual Camera</b> ở góc phải dưới OBS → trong Zoom / Google Meet / Teams chọn Camera là <b>OBS Virtual Camera</b>.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let ws = null;
+    let currentSettings = {};
+
+    async function loadInfo() {
+      const res = await fetch('/api/info');
+      const info = await res.json();
+      document.getElementById('phoneUrl').textContent = info.phoneUrl;
+      document.getElementById('obsUrl').textContent = info.obsUrl;
+      document.getElementById('qrImg').src =
+        'https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=4&data=' + encodeURIComponent(info.phoneUrl);
+    }
+
+    function copyText(id) {
+      const txt = document.getElementById(id).textContent;
+      navigator.clipboard.writeText(txt);
+    }
+
+    function updateUI(data) {
+      const p = data.phone || {};
+      currentSettings = p.settings || {};
+
+      const phoneDot = document.getElementById('phoneDot');
+      const phoneStatus = document.getElementById('phoneStatus');
+      if (p.streaming) {
+        phoneDot.className = 'dot on';
+        phoneStatus.textContent = 'iPhone: Đang phát';
+      } else if (p.connected) {
+        phoneDot.className = 'dot wait';
+        phoneStatus.textContent = 'iPhone: Đã mở trang (chờ bấm Bắt đầu)';
+      } else {
+        phoneDot.className = 'dot';
+        phoneStatus.textContent = 'iPhone: Chưa kết nối';
+      }
+
+      document.getElementById('obsDot').className = data.obsConnected ? 'dot on' : 'dot';
+      document.getElementById('obsStatus').textContent = data.obsConnected ? 'OBS: Đã kết nối' : 'OBS: Chưa mở nguồn';
+      document.getElementById('resLabel').textContent = p.actualRes || '--';
+
+      document.getElementById('btnFront').classList.toggle('active', currentSettings.facingMode === 'user');
+      document.getElementById('btnBack').classList.toggle('active', currentSettings.facingMode === 'environment');
+      document.getElementById('btnPort').classList.toggle('active', currentSettings.orientation === 'portrait');
+      document.getElementById('btnLand').classList.toggle('active', currentSettings.orientation === 'landscape');
+      document.getElementById('btnContain').classList.toggle('active', currentSettings.fitMode !== 'cover');
+      document.getElementById('btnCover').classList.toggle('active', currentSettings.fitMode === 'cover');
+      document.getElementById('btnMirror').classList.toggle('active', !!currentSettings.mirror);
+      document.getElementById('btn480').classList.toggle('active', currentSettings.quality === '480p24');
+      document.getElementById('btn720').classList.toggle('active', currentSettings.quality === '720p24');
+      document.getElementById('btn72030').classList.toggle('active', currentSettings.quality === '720p30');
+    }
+
+    function sendControl(payload) {
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'control', ...payload }));
+    }
+
+    function setSetting(partial) {
+      sendControl({ action: 'update-settings', settings: partial });
+    }
+
+    function toggleMirror() {
+      setSetting({ mirror: !currentSettings.mirror });
+    }
+
+    function disconnectPhone() {
+      sendControl({ action: 'disconnect' });
+    }
+
+    function connectWS() {
+      ws = new WebSocket(`ws://${location.host}`);
+      ws.onopen = () => ws.send(JSON.stringify({ type: 'register', role: 'dashboard' }));
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'status') updateUI(msg);
+      };
+      ws.onclose = () => setTimeout(connectWS, 1500);
+    }
+
+    loadInfo();
+    connectWS();
+  </script>
+</body>
+</html>

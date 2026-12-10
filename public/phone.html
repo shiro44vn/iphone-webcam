@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>iPhone Webcam</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #000; color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    .app {
+      display: flex; flex-direction: column; height: 100%;
+      padding: env(safe-area-inset-top) 14px env(safe-area-inset-bottom) 14px;
+      gap: 10px;
+    }
+    .topbar {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 4px 2px; font-size: 13px;
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; background: #1e293b; font-weight: 600;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; }
+    .dot.live { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .dot.ready { background: #38bdf8; }
+    .preview-wrap {
+      position: relative; flex: 1; min-height: 0;
+      background: #0a0a0a; border-radius: 16px; overflow: hidden;
+      border: 1px solid #1e293b; display: flex; align-items: center; justify-content: center;
+    }
+    video {
+      width: 100%; height: 100%; object-fit: contain; background: #000;
+    }
+    video.mirror { transform: scaleX(-1); }
+    .placeholder {
+      position: absolute; text-align: center; color: #94a3b8; padding: 20px; font-size: 14px;
+    }
+    .controls {
+      display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+    button {
+      border: none; border-radius: 12px; padding: 13px 10px;
+      font-size: 14px; font-weight: 600; color: #f8fafc;
+      background: #1e293b; cursor: pointer;
+    }
+    button:active { opacity: 0.75; }
+    button.primary { background: #16a34a; font-size: 16px; padding: 15px; }
+    button.danger { background: #dc2626; font-size: 16px; padding: 15px; }
+    button.active { background: #2563eb; }
+    button.dim-btn { background: #0f172a; border: 1px solid #334155; color: #cbd5e1; }
+    #dimOverlay {
+      display: none; position: fixed; inset: 0; background: #000; z-index: 9999;
+      flex-direction: column; align-items: center; justify-content: center;
+      color: #334155; font-size: 13px; user-select: none;
+    }
+    #dimOverlay.show { display: flex; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="badge"><span id="dot" class="dot"></span><span id="statusText">Đang kết nối PC...</span></div>
+      <span id="resInfo" style="color:#94a3b8">--</span>
+    </div>
+
+    <div class="preview-wrap">
+      <video id="preview" autoplay playsinline muted class="mirror"></video>
+      <div id="placeholder" class="placeholder">
+        Chạm <b>Bắt đầu phát</b> bên dưới để mở <b>Cam trước</b>.<br><br>
+        Mặc định: Dọc 9:16 · 720p 24fps (mát máy).
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="toggleBtn" class="primary">▶ Bắt đầu phát (Cam trước)</button>
+
+      <div class="row">
+        <button id="camBtn">🔄 Cam: Trước</button>
+        <button id="orientBtn">📱 Khung: Dọc 9:16</button>
+      </div>
+
+      <div class="row-3">
+        <button id="q480" data-q="480p24">480p · Siêu mát</button>
+        <button id="q720" data-q="720p24" class="active">720p · Mát</button>
+        <button id="q72030" data-q="720p30">720p · 30fps</button>
+      </div>
+
+      <button id="dimBtn" class="dim-btn">🌙 Tối màn hình chống nóng (vẫn phát cam)</button>
+    </div>
+  </div>
+
+  <div id="dimOverlay">
+    <div style="opacity:0.45">🌙 Đang phát ở chế độ chống nóng</div>
+    <div style="opacity:0.3; margin-top:8px">Chạm 2 lần để bật lại màn hình</div>
+  </div>
+
+  <script>
+    const preview = document.getElementById('preview');
+    const placeholder = document.getElementById('placeholder');
+    const dot = document.getElementById('dot');
+    const statusText = document.getElementById('statusText');
+    const resInfo = document.getElementById('resInfo');
+    const toggleBtn = document.getElementById('toggleBtn');
+    const camBtn = document.getElementById('camBtn');
+    const orientBtn = document.getElementById('orientBtn');
+    const dimBtn = document.getElementById('dimBtn');
+    const dimOverlay = document.getElementById('dimOverlay');
+
+    const settings = {
+      facingMode: 'user',
+      orientation: 'portrait',
+      quality: '720p24',
+      mirror: true,
+      fitMode: 'contain'
+    };
+
+    let ws = null;
+    let localStream = null;
+    let streaming = false;
+    let wakeLock = null;
+    const peers = new Map(); // viewerId -> RTCPeerConnection
+
+    function getConstraints() {
+      const isPortrait = settings.orientation === 'portrait';
+      const fps = settings.quality === '720p30' ? 30 : 24;
+      let longSide = settings.quality === '480p24' ? 640 : 1280;
+      let shortSide = settings.quality === '480p24' ? 480 : 720;
+      return {
+        audio: false,
+        video: {
+          facingMode: { ideal: settings.facingMode },
+          width: { ideal: isPortrait ? shortSide : longSide },
+          height: { ideal: isPortrait ? longSide : shortSide },
+          frameRate: { ideal: fps, max: fps }
+        }
+      };
+    }
+
+    function getMaxBitrate() {
+      if (settings.quality === '480p24') return 800000;
+      if (settings.quality === '720p24') return 1400000;
+      return 2000000;
+    }
+
+    function updateUI() {
+      camBtn.textContent = settings.facingMode === 'user' ? '🔄 Cam: Trước' : '🔄 Cam: Sau';
+      orientBtn.textContent = settings.orientation === 'portrait' ? '📱 Khung: Dọc 9:16' : '🖥️ Khung: Ngang 16:9';
+      document.querySelectorAll('[data-q]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.q === settings.quality);
+      });
+      preview.classList.toggle('mirror', !!settings.mirror);
+
+      if (streaming) {
+        toggleBtn.className = 'danger';
+        toggleBtn.textContent = '⏹ Ngắt kết nối (Disconnect)';
+        dot.className = 'dot live';
+        statusText.textContent = 'Đang phát tới PC';
+        placeholder.style.display = 'none';
+      } else {
+        toggleBtn.className = 'primary';
+        toggleBtn.textContent = '▶ Bắt đầu phát (' + (settings.facingMode === 'user' ? 'Cam trước' : 'Cam sau') + ')';
+        dot.className = ws && ws.readyState === 1 ? 'dot ready' : 'dot';
+        statusText.textContent = ws && ws.readyState === 1 ? 'Sẵn sàng (đã kết nối PC)' : 'Mất kết nối PC...';
+        placeholder.style.display = 'block';
+        resInfo.textContent = '--';
+      }
+    }
+
+    function sendWS(obj) {
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+    }
+
+    function notifyState() {
+      let actualRes = '';
+      if (localStream) {
+        const track = localStream.getVideoTracks()[0];
+        if (track) {
+          const s = track.getSettings();
+          if (s.width && s.height) actualRes = `${s.width}x${s.height} @ ${Math.round(s.frameRate || 0)}fps`;
+        }
+      }
+      resInfo.textContent = actualRes || '--';
+      sendWS({ type: 'phone-state', streaming, settings, actualRes });
+    }
+
+    async function requestWakeLock() {
+      try {
+        if ('wakeLock' in navigator && !wakeLock) {
+          wakeLock = await navigator.wakeLock.request('screen');
+        }
+      } catch (_) {}
+    }
+
+    async function releaseWakeLock() {
+      try {
+        if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+      } catch (_) {}
+    }
+
+    function closeAllPeers() {
+      for (const pc of peers.values()) {
+        try { pc.close(); } catch (_) {}
+      }
+      peers.clear();
+    }
+
+    async function startStream() {
+      try {
+        if (localStream) {
+          localStream.getTracks().forEach(t => t.stop());
+          localStream = null;
+        }
+        localStream = await navigator.mediaDevices.getUserMedia(getConstraints());
+        preview.srcObject = localStream;
+        await preview.play().catch(() => {});
+        streaming = true;
+        await requestWakeLock();
+        updateUI();
+        notifyState();
+
+        // Replace tracks on any existing peers or let server trigger viewer-join
+        const videoTrack = localStream.getVideoTracks()[0];
+        for (const pc of peers.values()) {
+          const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+          if (sender && videoTrack) {
+            await sender.replaceTrack(videoTrack);
+            applyBitrate(sender);
+          }
+        }
+      } catch (err) {
+        alert('Không mở được camera: ' + err.message);
+        stopStream();
+      }
+    }
+
+    async function stopStream() {
+      streaming = false;
+      closeAllPeers();
+      if (localStream) {
+        localStream.getTracks().forEach(t => t.stop());
+        localStream = null;
+      }
+      preview.srcObject = null;
+      dimOverlay.classList.remove('show');
+      await releaseWakeLock();
+      updateUI();
+      notifyState();
+    }
+
+    async function applyBitrate(sender) {
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+        params.encodings[0].maxBitrate = getMaxBitrate();
+        await sender.setParameters(params);
+      } catch (_) {}
+    }
+
+    async function createPeerForViewer(viewerId) {
+      if (!localStream || !streaming) return;
+      if (peers.has(viewerId)) {
+        try { peers.get(viewerId).close(); } catch (_) {}
+        peers.delete(viewerId);
+      }
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      peers.set(viewerId, pc);
+
+      localStream.getTracks().forEach(track => {
+        const sender = pc.addTrack(track, localStream);
+        if (track.kind === 'video') applyBitrate(sender);
+      });
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          sendWS({ type: 'ice-from-phone', viewerId, candidate: e.candidate });
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      sendWS({ type: 'offer', viewerId, sdp: pc.localDescription });
+    }
+
+    function connectWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}`);
+
+      ws.onopen = () => {
+        sendWS({ type: 'register', role: 'phone', streaming, settings });
+        updateUI();
+      };
+
+      ws.onmessage = async (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'viewer-join') {
+          await createPeerForViewer(msg.viewerId);
+        } else if (msg.type === 'viewer-leave') {
+          const pc = peers.get(msg.viewerId);
+          if (pc) { pc.close(); peers.delete(msg.viewerId); }
+        } else if (msg.type === 'answer') {
+          const pc = peers.get(msg.viewerId);
+          if (pc) await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+        } else if (msg.type === 'ice-from-viewer') {
+          const pc = peers.get(msg.viewerId);
+          if (pc && msg.candidate) {
+            await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+          }
+        } else if (msg.type === 'control') {
+          if (msg.action === 'disconnect') {
+            await stopStream();
+          } else if (msg.action === 'update-settings' && msg.settings) {
+            const needRestart = (
+              (msg.settings.facingMode && msg.settings.facingMode !== settings.facingMode) ||
+              (msg.settings.orientation && msg.settings.orientation !== settings.orientation) ||
+              (msg.settings.quality && msg.settings.quality !== settings.quality)
+            );
+            Object.assign(settings, msg.settings);
+            updateUI();
+            if (streaming && needRestart) {
+              await startStream();
+            } else {
+              notifyState();
+            }
+          }
+        }
+      };
+
+      ws.onclose = () => {
+        updateUI();
+        setTimeout(connectWS, 2000);
+      };
+    }
+
+    toggleBtn.onclick = () => streaming ? stopStream() : startStream();
+
+    camBtn.onclick = async () => {
+      settings.facingMode = settings.facingMode === 'user' ? 'environment' : 'user';
+      settings.mirror = settings.facingMode === 'user';
+      updateUI();
+      if (streaming) await startStream();
+      else notifyState();
+    };
+
+    orientBtn.onclick = async () => {
+      settings.orientation = settings.orientation === 'portrait' ? 'landscape' : 'portrait';
+      updateUI();
+      if (streaming) await startStream();
+      else notifyState();
+    };
+
+    document.querySelectorAll('[data-q]').forEach(btn => {
+      btn.onclick = async () => {
+        settings.quality = btn.dataset.q;
+        updateUI();
+        if (streaming) await startStream();
+        else notifyState();
+      };
+    });
+
+    // Dim screen to reduce OLED heat & stop local video rendering while still streaming!
+    dimBtn.onclick = () => {
+      dimOverlay.classList.add('show');
+      preview.style.visibility = 'hidden';
+    };
+
+    let lastTap = 0;
+    dimOverlay.addEventListener('touchend', () => {
+      const now = Date.now();
+      if (now - lastTap < 350) {
+        dimOverlay.classList.remove('show');
+        preview.style.visibility = 'visible';
+      }
+      lastTap = now;
+    });
+    dimOverlay.addEventListener('dblclick', () => {
+      dimOverlay.classList.remove('show');
+      preview.style.visibility = 'visible';
+    });
+
+    window.addEventListener('pagehide', () => stopStream());
+
+    updateUI();
+    connectWS();
+  </script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>OBS iPhone Webcam Source</title>
+  <style>
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #000; overflow: hidden;
+    }
+    video {
+      width: 100%; height: 100%;
+      object-fit: contain;
+      background: #000;
+      display: block;
+    }
+    video.cover { object-fit: cover; }
+    video.mirror { transform: scaleX(-1); }
+  </style>
+</head>
+<body>
+  <video id="remoteVideo" autoplay playsinline muted></video>
+  <script>
+    const video = document.getElementById('remoteVideo');
+    let ws = null;
+    let pc = null;
+    let viewerId = null;
+
+    function applySettings(s) {
+      if (!s) return;
+      video.classList.toggle('mirror', !!s.mirror);
+      video.classList.toggle('cover', s.fitMode === 'cover');
+    }
+
+    function resetPeer() {
+      if (pc) {
+        try { pc.close(); } catch (_) {}
+        pc = null;
+      }
+      video.srcObject = null;
+    }
+
+    function sendWS(obj) {
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+    }
+
+    function connect() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}`);
+
+      ws.onopen = () => {
+        sendWS({ type: 'register', role: 'viewer', label: 'obs' });
+      };
+
+      ws.onmessage = async (ev) => {
+        const msg = JSON.parse(ev.data);
+
+        if (msg.type === 'registered') {
+          viewerId = msg.viewerId;
+          applySettings(msg.phone?.settings);
+        } else if (msg.type === 'status') {
+          applySettings(msg.phone?.settings);
+        } else if (msg.type === 'stream-stopped') {
+          resetPeer();
+        } else if (msg.type === 'offer') {
+          resetPeer();
+          pc = new RTCPeerConnection({ iceServers: [] });
+          pc.ontrack = (e) => {
+            if (e.streams && e.streams[0]) {
+              video.srcObject = e.streams[0];
+              video.play().catch(() => {});
+            }
+          };
+          pc.onicecandidate = (e) => {
+            if (e.candidate) {
+              sendWS({ type: 'ice-from-viewer', viewerId, candidate: e.candidate });
+            }
+          };
+          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          sendWS({ type: 'answer', viewerId, sdp: pc.localDescription });
+        } else if (msg.type === 'ice-from-phone') {
+          if (pc && msg.candidate) {
+            await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+          }
+        }
+      };
+
+      ws.onclose = () => {
+        resetPeer();
+        setTimeout(connect, 1500);
+      };
+    }
+
+    connect();
+  </script>
+</body>
+</html>
